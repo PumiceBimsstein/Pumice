@@ -4,10 +4,11 @@
   "description": "",
   "main": "main.js",
   "scripts": {
+    "build:elm": "elm make src/Main.elm --optimize --output=main.js && esbuild main.js --minify --outfile=main.js --allow-overwrite",
     "build:cm": "esbuild js/codemirror_editor.js --bundle --outfile=dist/codemirror_editor.bundle.js --format=iife --global-name=CMEditor",
     "build:hl": "esbuild js/src_highlight.js --bundle --outfile=dist/custom_highlight.bundle.js --format=iife",
     "build:css": "npx @tailwindcss/cli -i ./css/input.css -o ./dist/output.css --minify",
-    "build": "npm run build:cm && npm run build:hl"
+    "build": "npm run build:elm && npm run build:cm && npm run build:hl && npm run build:css"
   },
   "keywords": [],
   "author": "",

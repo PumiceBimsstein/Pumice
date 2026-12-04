@@ -9,6 +9,7 @@ import File exposing (File)
 type alias Flags =
     { storageData : Decode.Value
     , seed : List Int
+    , windowWidth : Int
     }
 
 type alias Page =
@@ -159,6 +160,16 @@ type alias EditBuffer =
 --     = ImportedBook Book
 --     | ImportedShelf Shelf
 
+-- MARK:Mobile
+type MobileOverlay
+    = NoOverlay
+    | MobileLeftSidebar
+    | MobileRightSidebar
+
+type alias TouchPoint =
+    { x : Float
+    , y : Float
+    }
 
 type ExportFormat
     = FormatTxt
@@ -191,7 +202,9 @@ type alias Model =
     , modalAlert : Maybe String
     , typingSessionBaseline : Maybe AppState   -- 入力開始直前の状態スナップショット
     , editorDebounceCounter : Int             -- 入力タイマー判定用のカウンタ
-    
+    , windowWidth : Int
+    , mobileOverlay : MobileOverlay
+    , touchStart : Maybe TouchPoint
     }
 
 -- MARK:Msg
@@ -261,6 +274,10 @@ type Msg
     | ResetApp
     | ResetAppWithTime ( Time.Zone, Time.Posix )
     | CommitTypingSession Int
+    | WindowResized Int
+    | SetMobileOverlay MobileOverlay
+    | TouchStart Float Float
+    | TouchEnd Float Float
     | NoOp
 
 

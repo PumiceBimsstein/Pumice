@@ -168,6 +168,9 @@ decodeModel =
         |> andMap (Decode.succeed Nothing)  -- modalAlert
         |> andMap (Decode.succeed Nothing)  -- typingSessionBaseline
         |> andMap (Decode.succeed 0)        -- editorDebounceCounter
+        |> andMap (Decode.succeed 1024)     -- windowWidth (Init.elm で flags.windowWidth に上書き)
+        |> andMap (Decode.succeed NoOverlay) -- mobileOverlay
+        |> andMap (Decode.succeed Nothing)  -- touchStart
 
 
 decodeAppState : Decode.Decoder AppState

@@ -3,6 +3,7 @@ module View.MainArea exposing (mainContentArea)
 import Html exposing (..)
 import Html.Attributes exposing (..)
 import Html.Events exposing (..)
+import Html.Lazy exposing (lazy5)
 import Type exposing (..)
 import View.Markdown
 import View.Style as Style exposing (..)
@@ -332,7 +333,7 @@ viewMarkdownView model book page =
         , class (tw [ "h-full", "w-full", paddingClass ])
         ]
         [ viewDocumentTopBreadcrumb model book
-        , View.Markdown.render
+        , lazy5 View.Markdown.render
             model.colorTheme
             model.renderStyle
             model.fontSize

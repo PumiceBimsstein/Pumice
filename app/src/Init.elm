@@ -20,45 +20,86 @@ extractSeed flags =
         |> Random.initialSeed
 
 -- ストレージデータのデコードを試み、失敗時はセーフモード警告を発行して既存データを保護する
+-- buildInitialModelFromFlags : Flags -> Model
+-- buildInitialModelFromFlags flags =
+--     let
+--         seed =
+--             extractSeed flags
+
+--         -- [修正] isNotNullValue 関数で判定
+--         isDataPresent =
+--             isNotNullValue flags.storageData
+--     in
+--     case Decode.decodeValue JsonConverter.decodeModel flags.storageData of
+--         Ok model ->
+--             { model | seed = seed }
+
+--         Err _ ->
+--             case Decode.decodeValue (Decode.field "present" JsonConverter.decodeAppState) flags.storageData of
+--                 Ok appState ->
+--                     initModelWithAppState seed appState
+
+--                 Err _ ->
+--                     case Decode.decodeValue JsonConverter.decodeAppState flags.storageData of
+--                         Ok fallbackAppState ->
+--                             initModelWithAppState seed fallbackAppState
+
+--                         Err _ ->
+--                             if isDataPresent then
+--                                 -- データが存在するのに全デコードが失敗した場合：保護セーフモード
+--                                 let
+--                                     base =
+--                                         initDefaultModel seed
+--                                 in
+--                                 { base
+--                                     | modalAlert =
+--                                         Just "【警告】保存データの読み込みに失敗しました。\n既存データの破損・上書きを防ぐため、新規保存を一時停止しています。\n画面をリロードするか、バックアップファイルから再読み込みしてください。"
+--                                 }
+
+--                             else
+--                                 -- 完全な初回起動（flags.storageData が null の場合）
+--                                 initDefaultModel seed
+
 buildInitialModelFromFlags : Flags -> Model
 buildInitialModelFromFlags flags =
     let
         seed =
             extractSeed flags
 
-        -- [修正] isNotNullValue 関数で判定
         isDataPresent =
             isNotNullValue flags.storageData
-    in
-    case Decode.decodeValue JsonConverter.decodeModel flags.storageData of
-        Ok model ->
-            { model | seed = seed }
 
-        Err _ ->
-            case Decode.decodeValue (Decode.field "present" JsonConverter.decodeAppState) flags.storageData of
-                Ok appState ->
-                    initModelWithAppState seed appState
+        baseModel =
+            case Decode.decodeValue JsonConverter.decodeModel flags.storageData of
+                Ok model ->
+                    { model | seed = seed }
 
                 Err _ ->
-                    case Decode.decodeValue JsonConverter.decodeAppState flags.storageData of
-                        Ok fallbackAppState ->
-                            initModelWithAppState seed fallbackAppState
+                    case Decode.decodeValue (Decode.field "present" JsonConverter.decodeAppState) flags.storageData of
+                        Ok appState ->
+                            initModelWithAppState seed appState
 
                         Err _ ->
-                            if isDataPresent then
-                                -- データが存在するのに全デコードが失敗した場合：保護セーフモード
-                                let
-                                    base =
-                                        initDefaultModel seed
-                                in
-                                { base
-                                    | modalAlert =
-                                        Just "【警告】保存データの読み込みに失敗しました。\n既存データの破損・上書きを防ぐため、新規保存を一時停止しています。\n画面をリロードするか、バックアップファイルから再読み込みしてください。"
-                                }
+                            case Decode.decodeValue JsonConverter.decodeAppState flags.storageData of
+                                Ok fallbackAppState ->
+                                    initModelWithAppState seed fallbackAppState
 
-                            else
-                                -- 完全な初回起動（flags.storageData が null の場合）
-                                initDefaultModel seed
+                                Err _ ->
+                                    if isDataPresent then
+                                        let
+                                            base =
+                                                initDefaultModel seed
+                                        in
+                                        { base
+                                            | modalAlert =
+                                                Just "【警告】保存データの読み込みに失敗しました。\n既存データの破損・上書きを防ぐため、新規保存を一時停止しています。\n画面をリロードするか、バックアップファイルから再読み込みしてください。"
+                                        }
+
+                                    else
+                                        initDefaultModel seed
+    in
+    -- どの分岐から初期化されても初期画面幅を確実に反映する
+    { baseModel | windowWidth = flags.windowWidth }
 
 isNotNullValue : Decode.Value -> Bool
 isNotNullValue value =
@@ -105,6 +146,9 @@ initModelWithAppState seed appState =
     , modalAlert = Nothing
     , typingSessionBaseline = Nothing
     , editorDebounceCounter = 0
+    , windowWidth = 1024
+    , mobileOverlay = NoOverlay
+    , touchStart = Nothing
     }
 
 
@@ -146,4 +190,5 @@ applyResetWithHistory model =
     in
     { defaultModel
         | past = updatedPast
+        , windowWidth = model.windowWidth -- リセット時も現在の画面幅を維持
     }

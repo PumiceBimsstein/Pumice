@@ -58,7 +58,10 @@ update msg model =
             model |> applyRedo |> notifyAndSave
 
         ChangeMainView viewMode ->
-            ( { model | mainViewMode = viewMode }, Cmd.none )
+            ( { model | mainViewMode = viewMode }
+                |> closeMobileOverlay
+            , Cmd.none
+            )
 
         CreateShelf ->
             model
@@ -89,27 +92,32 @@ update msg model =
         SelectBook bookId ->
             model
                 |> applyBookSelection bookId
+                |> closeMobileOverlay
                 |> notifyAndSaveWithCmd (scrollToTop ())
 
         CreatePage page ->
             model
                 |> createPage page
+                |> closeMobileOverlay
                 |> notifyAndSave
 
         CreateNextPage page ->
             model
                 |> createNextPage page
+                |> closeMobileOverlay
                 |> notifyAndSave
 
         DeletePage pageId ->
             model
                 |> updatePresent (removeCurrentPage pageId)
+                |> closeMobileOverlay
                 |> notifyAndSave
 
         SelectPage index ->
             model
                 |> commitTypingSession
                 |> applyPageSelection index
+                |> closeMobileOverlay
                 |> notifyAndSave
                 -- |> notifyAndSaveWithCmd (scrollToTop ())
 
@@ -138,6 +146,7 @@ update msg model =
 
         ChangeMode newMode ->
             applyChangeMode newMode model
+                |> Tuple.mapFirst closeMobileOverlay
 
         ChangeSidebarTab tab ->
             { model | sidebarTab = tab }
@@ -166,6 +175,7 @@ update msg model =
                 |> applyPageSelection index
                 |> setMainViewMode PageView
                 |> setMode ViewMode
+                |> closeMobileOverlay
                 |> notifyAndSaveWithCmd (scrollToIndex anchor)
         
         JumpToBookHeading bookId pageIndex anchor ->
@@ -174,6 +184,7 @@ update msg model =
                 |> applyPageSelection pageIndex   -- 2. 指定されたページ番号を選択
                 |> setMainViewMode PageView       -- 3. 閲覧画面へ切り替え
                 |> setMode ViewMode
+                |> closeMobileOverlay
                 |> notifyAndSaveWithCmd (scrollToIndex anchor)
 
         Reorder target from to ->
@@ -361,13 +372,17 @@ update msg model =
         AddGuideShelf ->
             model
                 |> addGuideShelf
+                |> closeMobileOverlay
                 |> notifyAndSave
 
         SelectMenuItem actionMsg ->
             let
                 -- 1. メニューを閉じた状態のモデル
                 closedModel =
-                    { model | openMenuId = Nothing }
+                    { model
+                        | openMenuId = Nothing
+                        , mobileOverlay = NoOverlay
+                    }
 
                 -- 2. 本来のアクションを実行
                 ( newModel, cmd ) =
@@ -388,6 +403,43 @@ update msg model =
                 |> applySessionCommitIfValid counter
                 |> withoutCmd
 
+        WindowResized newWidth ->
+            if newWidth == model.windowWidth then
+                ( model, Cmd.none )
+            else
+                ( { model | windowWidth = newWidth }, Cmd.none )
+
+        SetMobileOverlay overlay ->
+            ( { model | mobileOverlay = overlay }, Cmd.none )
+
+        TouchStart x y ->
+            ( { model | touchStart = Just { x = x, y = y } }, Cmd.none )
+
+        TouchEnd endX endY ->
+            case model.touchStart of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just start ->
+                    let
+                        dx =
+                            endX - start.x
+
+                        dy =
+                            endY - start.y
+
+                        clearedModel =
+                            { model | touchStart = Nothing }
+                    in
+                    -- 横移動が50px以上 かつ 縦スクロールの1.5倍以上ならスワイプと判定
+                    if abs dx > 50 && abs dx > abs dy * 1.5 then
+                        if dx < 0 then
+                            update NextPage clearedModel
+                        else
+                            update PrevPage clearedModel
+                    else
+                        ( clearedModel, Cmd.none )
+
         NoOp ->
             ( model, Cmd.none )
 
@@ -399,4 +451,5 @@ subscriptions _ =
     Sub.batch
         [ Browser.Events.onKeyDown keyDecoder 
         , incomingMsg decodeIncomingMsg
+        , Browser.Events.onResize (\w _ -> WindowResized w)
         ]

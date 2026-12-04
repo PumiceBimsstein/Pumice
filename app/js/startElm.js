@@ -85,7 +85,8 @@ async function initializeApp() {
         node: document.getElementById('app'),
         flags: {
             storageData: savedData,
-            seed: seedArray
+            seed: seedArray,
+            windowWidth: Math.round(window.innerWidth)
         }
     });
 

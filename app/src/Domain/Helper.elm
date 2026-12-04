@@ -1400,3 +1400,8 @@ addImportedBook newId importedBook =
 addImportedShelf : String -> Shelf -> Model -> Model
 addImportedShelf newId importedShelf =
     updatePresent (appendShelfData { importedShelf | id = newId })
+
+
+closeMobileOverlay : Model -> Model
+closeMobileOverlay model =
+    { model | mobileOverlay = NoOverlay }

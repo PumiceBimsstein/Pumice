@@ -16,8 +16,19 @@ import View.RightSideBar exposing (rightSidebarArea, rightSideWindow)
 
 -- 全体レイアウト
 
+import View.MobileLayout
+
 viewLayout : Model -> Html Msg
 viewLayout model =
+    if model.windowWidth < 768 then
+        View.MobileLayout.viewLayout model
+
+    else
+        viewDesktopLayout model -- これまでの viewLayout の中身
+
+
+viewDesktopLayout : Model -> Html Msg
+viewDesktopLayout model =
     let
         -- 左サイドバーが表示されるモード
         isLeftVisible =
