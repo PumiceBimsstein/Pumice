@@ -50,70 +50,176 @@ selectBookInState bookId state =
 --MARK:ファイルインポート
 
 -- ドロップされたファイル群の拡張子と、現在の画面モードを照合して振り分ける
+
 handleFilesDropped : List File -> Model -> ( Model, Cmd Msg )
 handleFilesDropped files model =
-    case files of
-        [] ->
+    if List.isEmpty files then
+        ( model, Cmd.none )
+
+    else if model.mainViewMode == PageView && model.mode == EditMode then
+        -- EDITモードではCodeMirror標準機能を優先し、ページ作成等のドロップを受け付けない
+        ( model, Cmd.none )
+
+    else
+        let
+            getExt file =
+                File.name file
+                    |> String.split "."
+                    |> List.reverse
+                    |> List.head
+                    |> Maybe.withDefault ""
+                    |> String.toLower
+
+            classify file acc =
+                let
+                    fileName =
+                        File.name file
+
+                    ext =
+                        getExt file
+                in
+                if ext == "txt" || ext == "md" then
+                    case model.mainViewMode of
+                        PageView ->
+                            { acc | pageFiles = acc.pageFiles ++ [ file ] }
+
+                        _ ->
+                            { acc
+                                | errors =
+                                    acc.errors
+                                        ++ [ "「" ++ fileName ++ "」はテキストファイルです。\n本を開いたページ画面でのみドロップできます。" ]
+                            }
+
+                else if ext == "json" then
+                    case model.mainViewMode of
+                        ShelfListView ->
+                            { acc | jsonCmds = acc.jsonCmds ++ [ Task.perform (JsonFileRead (Just ShelfImport) fileName) (File.toString file) ] }
+
+                        ShelfDetailView _ ->
+                            { acc | jsonCmds = acc.jsonCmds ++ [ Task.perform (JsonFileRead (Just BookImport) fileName) (File.toString file) ] }
+
+                        PageView ->
+                            { acc
+                                | errors =
+                                    acc.errors
+                                        ++ [ "「" ++ fileName ++ "」は JSON データです。\n本棚一覧（Category）または本一覧（Books）画面でドロップしてください。" ]
+                            }
+
+                else
+                    { acc
+                        | errors =
+                            acc.errors
+                                ++ [ "「" ++ fileName ++ "」は対応していないファイル形式です。\n（.txt, .md, .json に対応しています）" ]
+                    }
+
+            result =
+                List.foldl classify { pageFiles = [], jsonCmds = [], errors = [] } files
+
+            pageCmd =
+                if List.isEmpty result.pageFiles then
+                    Cmd.none
+
+                else
+                    result.pageFiles
+                        |> List.map
+                            (\file ->
+                                File.toString file
+                                    |> Task.map (\content -> ( File.name file, content ))
+                            )
+                        |> Task.sequence
+                        |> Task.perform PagesContentLoaded
+
+            allCmds =
+                Cmd.batch (pageCmd :: result.jsonCmds)
+
+            nextModel =
+                case result.errors of
+                    [] ->
+                        model
+
+                    errs ->
+                        { model | modalAlert = Just (String.join "\n\n" errs) }
+        in
+        ( nextModel, allCmds )
+
+
+-- 複数ページを「1回の操作（1回のUNDO対象）」として順番通りに追加する
+processMultiplePageContents : List ( String, String ) -> Model -> ( Model, Cmd Msg )
+processMultiplePageContents items model =
+    case ( items, getCurrentBook model.present ) of
+        ( [], _ ) ->
             ( model, Cmd.none )
 
-        file :: rest ->
+        ( _, Nothing ) ->
+            ( model, Cmd.none )
+
+        ( _, Just book ) ->
             let
-                fileName =
-                    File.name file
+                startIndex =
+                    List.length book.pages
 
-                ext =
-                    fileName
-                        |> String.split "."
-                        |> List.reverse
-                        |> List.head
-                        |> Maybe.withDefault ""
-                        |> String.toLower
+                folder ( fileName, fullContent ) ( idx, accModel ) =
+                    let
+                        nextModel =
+                            { accModel
+                                | pageCreationBuffer = [ fullContent ]
+                                , pageCreationTitle = fileName
+                            }
+                                |> buildPage idx
+                    in
+                    ( idx + 1, nextModel )
+
+                ( _, builtModel ) =
+                    List.foldl folder ( startIndex, pushToHistory model ) items
+
+                newModel =
+                    builtModel
+                        |> applyPageSelection startIndex
             in
-            if ext == "txt" || ext == "md" then
-                -- テキスト / Markdown の場合：PageView 以外は弾く
-                case model.mainViewMode of
-                    PageView ->
-                        ( model
-                        , Task.perform (PageContentLoaded fileName) (File.toString file)
-                        )
+            notifyAndSave newModel
 
-                    ShelfListView ->
-                        ( { model | modalAlert = Just ("「" ++ fileName ++ "」はテキストファイルです。\n本を開いたページ画面でのみドロップできます。") }
-                        , Cmd.none
-                        )
 
-                    ShelfDetailView _ ->
-                        ( { model | modalAlert = Just ("「" ++ fileName ++ "」はテキストファイルです。\n本を開いたページ画面でのみドロップできます。") }
-                        , Cmd.none
-                        )
+-- インポートデータ内の全Book / 全PageのIDを再発行してID衝突を防ぐ
+assignNewIdsToBook : Book -> Model -> ( Book, Model )
+assignNewIdsToBook book model =
+    let
+        ( newBookId, m1 ) =
+            stepUuid model
 
-            else if ext == "json" then
-                -- JSON の場合：現在の画面に応じて期待するターゲットを指定して読み込む
-                case model.mainViewMode of
-                    ShelfListView ->
-                        -- 本棚一覧なら ShelfImport（本棚または全体バックアップ）を期待
-                        ( model
-                        , Task.perform (JsonFileRead (Just ShelfImport) fileName) (File.toString file)
-                        )
-
-                    ShelfDetailView _ ->
-                        -- 本一覧なら BookImport（本データ）を期待
-                        ( model
-                        , Task.perform (JsonFileRead (Just BookImport) fileName) (File.toString file)
-                        )
-
-                    PageView ->
-                        -- ページ画面への JSON ドロップは弾く
-                        ( { model | modalAlert = Just ("「" ++ fileName ++ "」は JSON データです。\n本棚一覧（Category）または本一覧（Books）画面でドロップしてください。") }
-                        , Cmd.none
-                        )
-
-            else
-                -- 未対応の拡張子（画像やPDFなど）を弾く
-                ( { model | modalAlert = Just ("「" ++ fileName ++ "」は対応していないファイル形式です。\n（.txt, .md, .json に対応しています）") }
-                , Cmd.none
+        ( newPagesRev, m2 ) =
+            List.foldl
+                (\page ( acc, accM ) ->
+                    let
+                        ( newPageId, nextM ) =
+                            stepUuid accM
+                    in
+                    ( { page | id = newPageId } :: acc, nextM )
                 )
+                ( [], m1 )
+                book.pages
+    in
+    ( { book | id = newBookId, pages = List.reverse newPagesRev }, m2 )
 
+
+assignNewIdsToShelf : Shelf -> Model -> ( Shelf, Model )
+assignNewIdsToShelf shelf model =
+    let
+        ( newShelfId, m1 ) =
+            stepUuid model
+
+        ( newBooksRev, m2 ) =
+            List.foldl
+                (\book ( acc, accM ) ->
+                    let
+                        ( updatedBook, nextM ) =
+                            assignNewIdsToBook book accM
+                    in
+                    ( updatedBook :: acc, nextM )
+                )
+                ( [], m1 )
+                shelf.books
+    in
+    ( { shelf | id = newShelfId, books = List.reverse newBooksRev }, m2 )
 
 
 
@@ -126,8 +232,11 @@ handleJsonContent maybeTarget fileName content model =
             case ( maybeTarget, parsed ) of
                 -- 1. 本棚一覧画面（ShelfImport）: 本棚データのみ許可、全体バックアップや本データは弾く
                 ( Just ShelfImport, JsonConverter.ParsedShelf shelf ) ->
-                    let ( newId, m1 ) = stepUuid model in
-                    m1 |> addImportedShelf newId shelf |> notifyAndSave
+                    let
+                        ( reIdShelf, m1 ) =
+                            assignNewIdsToShelf shelf model
+                    in
+                    m1 |> updatePresent (appendShelfData reIdShelf) |> notifyAndSave
 
                 ( Just ShelfImport, JsonConverter.ParsedAll _ ) ->
                     ( { model | modalAlert = Just ("「" ++ fileName ++ "」は全体バックアップデータです。\n本棚データ（Category）のインポート場所からは読み込めません。\nサイドバーの「File ▾」メニューからインポートしてください。") }
@@ -141,8 +250,11 @@ handleJsonContent maybeTarget fileName content model =
 
                 -- 2. 本一覧画面（BookImport）: 本データのみ許可
                 ( Just BookImport, JsonConverter.ParsedBook book ) ->
-                    let ( newId, m1 ) = stepUuid model in
-                    m1 |> addImportedBook newId book |> notifyAndSave
+                    let
+                        ( reIdBook, m1 ) =
+                            assignNewIdsToBook book model
+                    in
+                    m1 |> updatePresent (appendBookData reIdBook) |> notifyAndSave
 
                 ( Just BookImport, JsonConverter.ParsedShelf _ ) ->
                     ( { model | modalAlert = Just ("「" ++ fileName ++ "」は本棚データです。\n本棚一覧（Category）画面で読み込んでください。") }
@@ -206,22 +318,25 @@ handleJsonContent maybeTarget fileName content model =
 -- ファイル名と内容から新しいページを挿入
 processPageContent : String -> String -> Model -> ( Model, Cmd Msg )
 processPageContent fileName fullContent model =
-    let
-        insertIndex =
-            getCurrentBook model.present
-                |> Maybe.map (.pages >> List.length)
-                |> Maybe.withDefault 0
+    case getCurrentBook model.present of
+        Nothing ->
+            ( model, Cmd.none )
 
-        newModel =
-            { model
-                | pageCreationBuffer = [ fullContent ]
-                , pageCreationTitle = fileName
-            }
-                |> pushToHistory
-                |> buildPage insertIndex
-                |> applyPageSelection insertIndex
-    in
-    notifyAndSave newModel
+        Just book ->
+            let
+                insertIndex =
+                    List.length book.pages
+
+                newModel =
+                    { model
+                        | pageCreationBuffer = [ fullContent ]
+                        , pageCreationTitle = fileName
+                    }
+                        |> pushToHistory
+                        |> buildPage insertIndex
+                        |> applyPageSelection insertIndex
+            in
+            notifyAndSave newModel
 
 
 --MARK:Shelf追加
@@ -370,45 +485,32 @@ duplicatePageAt targetIndex model =
 
 addPageToCurrentBook : String -> Int -> String -> AppState -> AppState
 addPageToCurrentBook newId insertIndex content state =
-    let
-        contents =
-            if content == "" then
-                "# NewPage\n\n"
-            else
-                content
+    case state.currentBookId of
+        Nothing ->
+            state
 
-        insertPage pages =
+        Just bookId ->
             let
-                index =
-                    clamp 0 (List.length pages) insertIndex
+                contents =
+                    if content == "" then
+                        "# NewPage\n\n"
 
-                -- 本文の1行目が「# 」で始まればそれをタイトルにし、なければページ番号にする
-                -- 空の本文は元の content で判定するため、ページ番号になる
-                targetPage =
-                    { id = newId, title = extractTitleFromContent index content, content = contents }
+                    else
+                        content
+
+                insertPage pages =
+                    let
+                        index =
+                            clamp 0 (List.length pages) insertIndex
+
+                        targetPage =
+                            { id = newId, title = extractTitleFromContent index content, content = contents }
+                    in
+                    List.take index pages
+                        ++ (targetPage :: List.drop index pages)
             in
-            List.take index pages
-                ++ (targetPage :: List.drop index pages)
-
-        updateBooks books =
-            List.map
-                (\book ->
-                    if Just book.id == state.currentBookId then
-                        { book | pages = insertPage book.pages }
-                    else
-                        book
-                )
-                books
-
-        updateShelves shelves =
-            List.map
-                (\shelf ->
-                    if shelf.id == state.currentShelfId then
-                        { shelf | books = updateBooks shelf.books }
-                    else
-                        shelf
-                )
-                shelves
-    in
-    { state | shelves = updateShelves state.shelves }
+            { state
+                | shelves =
+                    updateBookInShelves bookId (\b -> { b | pages = insertPage b.pages }) state.shelves
+            }
 

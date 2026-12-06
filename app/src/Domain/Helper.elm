@@ -69,18 +69,37 @@ getCurrentPage state =
             )
 
 -- 本棚を選択
+-- applyShelfSelection : String -> Model -> Model
+-- applyShelfSelection shelfId model =
+--     let
+--         oldPresent =
+--             model.present
+--     in
+--     { model
+--         | present = { oldPresent | currentShelfId = shelfId }
+--         , mainViewMode = ShelfDetailView shelfId
+--         , sidebarTab = BookListTab
+--     }
+
+
 applyShelfSelection : String -> Model -> Model
 applyShelfSelection shelfId model =
     let
         oldPresent =
             model.present
-    in
-    { model
-        | present = { oldPresent | currentShelfId = shelfId }
-        , mainViewMode = ShelfDetailView shelfId
-        , sidebarTab = BookListTab
-    }
 
+        exists =
+            List.any (\s -> s.id == shelfId) oldPresent.shelves
+    in
+    if exists then
+        { model
+            | present = { oldPresent | currentShelfId = shelfId }
+            , mainViewMode = ShelfDetailView shelfId
+            , sidebarTab = BookListTab
+        }
+
+    else
+        model
 
 --MARK:モード変更
 
@@ -148,34 +167,148 @@ ensureSidebarTabOnEmpty model =
 {-| 指定された本を選択し、初期状態として1ページ目を表示する設定を行います -}
 applyBookSelection : String -> Model -> Model
 applyBookSelection bookId model =
+    case findBookById bookId model.present.shelves of
+        Nothing ->
+            reconcileViewState model
+
+        Just _ ->
+            let
+                present =
+                    model.present
+
+                shelfId =
+                    findShelfByBookId bookId present.shelves
+                        |> Maybe.map .id
+                        |> Maybe.withDefault present.currentShelfId
+
+                basePresent =
+                    { present
+                        | currentShelfId = shelfId
+                        , currentBookId = Just bookId
+                        , currentPageIndex = 0
+                    }
+
+                newPresent =
+                    applyPageChange 0 basePresent
+            in
+            { model
+                | present = newPresent
+                , mainViewMode = PageView
+                , mode = ViewMode
+                , sidebarTab = TocTab
+                , scrollRatio = 0
+            }
+
+
+{-| AppState と画面状態 (mainViewMode 等) の不整合を自動補正する -}
+reconcileViewState : Model -> Model
+reconcileViewState model =
     let
         present =
             model.present
-        
-        -- 本が所属している本棚のIDを特定（見つからなければ現在値を維持）
-        shelfId =
-            findShelfByBookId bookId present.shelves
-                |> Maybe.map .id
-                |> Maybe.withDefault present.currentShelfId
 
-        basePresent =
-            { present
-                | currentShelfId = shelfId
-                , currentBookId = Just bookId
-                , currentPageIndex = 0
-            }
+        maybeValidBook =
+            present.currentBookId
+                |> Maybe.andThen (\bookId -> findBookById bookId present.shelves)
 
-        newPresent =
-            applyPageChange 0 basePresent
+        sanitizedPresent =
+            case maybeValidBook of
+                Nothing ->
+                    { present
+                        | currentBookId = Nothing
+                        , currentPageIndex = 0
+                        , currentHeading = []
+                    }
+
+                Just book ->
+                    let
+                        totalPages =
+                            List.length book.pages
+
+                        clampedIndex =
+                            if totalPages == 0 then
+                                0
+
+                            else
+                                clamp 0 (totalPages - 1) present.currentPageIndex
+
+                        ownerShelfId =
+                            findShelfByBookId book.id present.shelves
+                                |> Maybe.map .id
+                                |> Maybe.withDefault present.currentShelfId
+
+                        syncedShelfId =
+                            if model.mainViewMode == PageView then
+                                ownerShelfId
+
+                            else
+                                present.currentShelfId
+                    in
+                    { present
+                        | currentShelfId = syncedShelfId
+                        , currentPageIndex = clampedIndex
+                    }
+
+        hasShelf targetId =
+            List.any (\s -> s.id == targetId) sanitizedPresent.shelves
+
+        finalShelfId =
+            if hasShelf sanitizedPresent.currentShelfId then
+                sanitizedPresent.currentShelfId
+
+            else
+                sanitizedPresent.shelves
+                    |> List.head
+                    |> Maybe.map .id
+                    |> Maybe.withDefault ""
+
+        finalPresent =
+            { sanitizedPresent | currentShelfId = finalShelfId }
+
+        nextMainViewMode =
+            case model.mainViewMode of
+                PageView ->
+                    case maybeValidBook of
+                        Just _ ->
+                            PageView
+
+                        Nothing ->
+                            if String.isEmpty finalShelfId then
+                                ShelfListView
+
+                            else
+                                ShelfDetailView finalShelfId
+
+                ShelfDetailView targetShelfId ->
+                    if hasShelf targetShelfId then
+                        ShelfDetailView targetShelfId
+
+                    else if String.isEmpty finalShelfId then
+                        ShelfListView
+
+                    else
+                        ShelfDetailView finalShelfId
+
+                ShelfListView ->
+                    ShelfListView
+
+        nextSidebarTab =
+            case ( maybeValidBook, model.sidebarTab ) of
+                ( Nothing, TocTab ) ->
+                    if List.isEmpty finalPresent.shelves then
+                        ShelfListTab
+
+                    else
+                        BookListTab
+
+                _ ->
+                    model.sidebarTab
     in
     { model
-        | present = newPresent
-        , mainViewMode = PageView
-        , mode = ViewMode
-        , sidebarTab = TocTab
-        , scrollRatio = 0
+        | present = finalPresent
+        , mainViewMode = nextMainViewMode
+        , sidebarTab = nextSidebarTab
     }
-
 
 -- 次のページが存在するか判定
 hasNextPage : AppState -> Bool
@@ -226,21 +359,30 @@ appendShelfData newShelf state =
 appendBookData : Book -> AppState -> AppState
 appendBookData newBook state =
     let
-        updateShelves =
-            List.map
-                (\shelf ->
-                    if shelf.id == state.currentShelfId then
-                        { shelf | books = shelf.books ++ [ newBook ] }
-                    else
-                        shelf
-                )
-                state.shelves
+        shelfExists =
+            List.any (\shelf -> shelf.id == state.currentShelfId) state.shelves
     in
-    { state
-        | shelves = updateShelves
-        , currentBookId = Just newBook.id
-        , currentPageIndex = 0
-    }
+    if shelfExists then
+        let
+            updateShelves =
+                List.map
+                    (\shelf ->
+                        if shelf.id == state.currentShelfId then
+                            { shelf | books = shelf.books ++ [ newBook ] }
+
+                        else
+                            shelf
+                    )
+                    state.shelves
+        in
+        { state
+            | shelves = updateShelves
+            , currentBookId = Just newBook.id
+            , currentPageIndex = 0
+        }
+
+    else
+        state
 
 -- MARK:UNDO
 applyUndo : Model -> Model
@@ -872,33 +1014,43 @@ applyPageSelection index model =
 
 applyPageChange : Int -> AppState -> AppState
 applyPageChange index present =
-    let
-        cleared = { present | currentHeading = [] }
-        maybeBook = getCurrentBook cleared
+    case getCurrentBook present of
+        Nothing ->
+            { present
+                | currentPageIndex = 0
+                , currentHeading = []
+            }
 
-        pageContent =
-            case maybeBook of
-                Just book ->
+        Just book ->
+            let
+                totalPages =
+                    List.length book.pages
+
+                safeIndex =
+                    if totalPages == 0 then
+                        0
+
+                    else
+                        clamp 0 (totalPages - 1) index
+
+                pageContent =
                     book.pages
-                        |> List.drop index
+                        |> List.drop safeIndex
                         |> List.head
                         |> Maybe.map .content
                         |> Maybe.withDefault ""
 
-                Nothing ->
-                    ""
+                newHeadings =
+                    if totalPages == 0 then
+                        []
 
-        newHeadings =
-            extractHeadings index pageContent
-    in
-    { present
-        | currentPageIndex = index
-        , currentHeading = List.map .text newHeadings
-    }
-
--- focusInput : String -> Cmd Msg
--- focusInput id =
---     Task.attempt (\_ -> NoOp) (Browser.Dom.focus id)
+                    else
+                        extractHeadings safeIndex pageContent
+            in
+            { present
+                | currentPageIndex = safeIndex
+                , currentHeading = List.map .text newHeadings
+            }
 
 focusEditor : Cmd Msg
 focusEditor =
@@ -987,21 +1139,21 @@ removeCurrentPage pageId state =
     case getCurrentBook state of
         Just book ->
             let
-                -- IDが一致しないものだけ残す（削除）
                 newPages =
                     List.filter (\p -> p.id /= pageId) book.pages
 
                 newShelves =
                     updateBookInShelves book.id (\b -> { b | pages = newPages }) state.shelves
 
-                -- 現在のインデックスが新しいリストの範囲外にならないよう調整
                 newPageIndex =
                     if List.isEmpty newPages then
                         0
+
                     else
                         Basics.min state.currentPageIndex (List.length newPages - 1)
             in
             { state | shelves = newShelves, currentPageIndex = newPageIndex }
+                |> applyPageChange newPageIndex
 
         Nothing ->
             state
@@ -1080,17 +1232,43 @@ removeShelf shelfId state =
         newShelves =
             List.filter (\s -> s.id /= shelfId) state.shelves
 
-        -- 削除した本棚を選択中だった場合、先頭の本棚に切り替える
         nextShelfId =
             if state.currentShelfId == shelfId then
                 newShelves
                     |> List.head
                     |> Maybe.map .id
                     |> Maybe.withDefault ""
+
             else
                 state.currentShelfId
+
+        isBookStillPresent =
+            state.currentBookId
+                |> Maybe.andThen (\bookId -> findBookById bookId newShelves)
+                |> (/=) Nothing
     in
-    { state | shelves = newShelves, currentShelfId = nextShelfId }
+    { state
+        | shelves = newShelves
+        , currentShelfId = nextShelfId
+        , currentBookId =
+            if isBookStillPresent then
+                state.currentBookId
+
+            else
+                Nothing
+        , currentPageIndex =
+            if isBookStillPresent then
+                state.currentPageIndex
+
+            else
+                0
+        , currentHeading =
+            if isBookStillPresent then
+                state.currentHeading
+
+            else
+                []
+    }
 
 -- AppStateレベルでのブック削除
 removeBookFromState : String -> AppState -> AppState
@@ -1099,14 +1277,30 @@ removeBookFromState bookId state =
         newShelves =
             deleteBookFromShelves bookId state.shelves
 
-        -- 削除したブックが現在選択中だった場合、選択を解除する
-        newCurrentBookId =
-            if state.currentBookId == Just bookId then
+        isDeletedCurrent =
+            state.currentBookId == Just bookId
+    in
+    { state
+        | shelves = newShelves
+        , currentBookId =
+            if isDeletedCurrent then
                 Nothing
+
             else
                 state.currentBookId
-    in
-    { state | shelves = newShelves, currentBookId = newCurrentBookId }
+        , currentPageIndex =
+            if isDeletedCurrent then
+                0
+
+            else
+                state.currentPageIndex
+        , currentHeading =
+            if isDeletedCurrent then
+                []
+
+            else
+                state.currentHeading
+    }
 
 
 -- すべての本棚の中から、特定のIDを持つブックを探して削除します
@@ -1362,12 +1556,21 @@ decodeIncomingMsg value =
 
 -- MARK:履歴保存
 notifyAndSave : Model -> ( Model, Cmd Msg )
-notifyAndSave newModel =
+notifyAndSave model =
+    let
+        newModel =
+            reconcileViewState model
+    in
     ( newModel, saveToStorage (JsonConverter.encodeModel newModel) )
+
 
 -- 保存処理と共に追加のコマンドを実行する
 notifyAndSaveWithCmd : Cmd Msg -> Model -> ( Model, Cmd Msg )
-notifyAndSaveWithCmd additionalCmd newModel =
+notifyAndSaveWithCmd additionalCmd model =
+    let
+        newModel =
+            reconcileViewState model
+    in
     ( newModel
     , Cmd.batch
         [ saveToStorage (JsonConverter.encodeModel newModel)

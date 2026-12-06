@@ -1,4 +1,4 @@
-module Main exposing (main)
+module Main exposing (main, init, update)
 
 import Browser
 import Browser.Events
@@ -40,6 +40,7 @@ init : Flags -> ( Model, Cmd Msg )
 init flags =
     flags
         |> buildInitialModelFromFlags
+        |> reconcileViewState
         |> withoutCmd
 
 
@@ -60,6 +61,7 @@ update msg model =
         ChangeMainView viewMode ->
             ( { model | mainViewMode = viewMode }
                 |> closeMobileOverlay
+                |> reconcileViewState
             , Cmd.none
             )
 
@@ -77,7 +79,8 @@ update msg model =
         SelectShelf shelfId ->
             model
                 |> applyShelfSelection shelfId
-                |> (\m -> ( m, Cmd.none ))
+                |> reconcileViewState
+                |> withoutCmd
         
         CreateBook ->
             model
@@ -146,7 +149,7 @@ update msg model =
 
         ChangeMode newMode ->
             applyChangeMode newMode model
-                |> Tuple.mapFirst closeMobileOverlay
+                |> Tuple.mapFirst (closeMobileOverlay >> reconcileViewState)
 
         ChangeSidebarTab tab ->
             { model | sidebarTab = tab }
@@ -188,7 +191,7 @@ update msg model =
                 |> notifyAndSaveWithCmd (scrollToIndex anchor)
 
         Reorder target from to ->
-            ( applyReorder target from to model, Cmd.none )
+            ( applyReorder target from to model |> reconcileViewState, Cmd.none )
 
         ReorderPages oldIndex newIndex ->
             model
@@ -209,6 +212,9 @@ update msg model =
 
         PageContentLoaded fileName content ->
             processPageContent fileName content model
+        
+        PagesContentLoaded items ->
+            processMultiplePageContents items model
 
         PageFileSelected file ->
             ( model

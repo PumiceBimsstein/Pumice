@@ -260,6 +260,7 @@ type Msg
     | JsonFileRead (Maybe ImportTarget) String String
     | PageFileSelected File
     | PageContentLoaded String String
+    | PagesContentLoaded (List ( String, String ))
     | FilesDropped (List File)
     | SetVisibleHeadingLevel HeadingLevel
     | SetContentWidth ContentWidth
