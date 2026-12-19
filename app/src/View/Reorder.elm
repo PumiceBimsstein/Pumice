@@ -50,7 +50,7 @@ viewPageCard model index page pageId =
     button
         [ class (reorderStyle.pageCard model.colorTheme isSelected)
         , onClick (SelectPage index)
-        , onDoubleClick (ChangeMode ViewMode)
+        
         ]
         [ viewPageCardHeader model index pageId
         , viewPageCardBody model meta
@@ -90,7 +90,9 @@ viewPageCardBody model meta =
         theme =
             model.colorTheme
     in
-    div [ class "flex-1 flex flex-col justify-between p-2.5 min-h-0 text-left overflow-hidden" ]
+    div [ class "flex-1 flex flex-col justify-between p-2.5 min-h-0 text-left overflow-hidden" 
+        , onDoubleClick (ChangeMode ViewMode)
+        ]
         [ -- 上部：見出し ＋ リード文
           div [ class "flex flex-col gap-1 min-h-0 overflow-hidden" ]
             [ h4
